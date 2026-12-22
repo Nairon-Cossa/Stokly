@@ -1,12 +1,30 @@
-﻿.venv/
+﻿# Virtual environments & Python caches
+.venv/
+venv/
 __pycache__/
 *.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environment & secrets
 .env
 .env.*
 !.env.example
+
+# Deployment & OS noise
 .vercel/
+.DS_Store
+Thumbs.db
+*.log
+
+# Local database, backups & dumps
 data/
 *.sqlite3*
 backups/
 *.dump
-.pytest_cache/
+*.sql
+*.bak
+*.gz

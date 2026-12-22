@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS subscription_notices(id INTEGER PRIMARY KEY, company_
 CREATE INDEX IF NOT EXISTS idx_items_company ON items(company_id);
 CREATE INDEX IF NOT EXISTS idx_moves_company ON movements(company_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_sales_company ON sales(company_id,created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sales_idempotency ON sales(company_id,idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_audit_company ON audit(company_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_lots_item ON lots(item_id,expiry);
 CREATE INDEX IF NOT EXISTS idx_resets_user ON password_resets(user_id,expires);
