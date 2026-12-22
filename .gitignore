@@ -1,0 +1,12 @@
+﻿.venv/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+.vercel/
+data/
+*.sqlite3*
+backups/
+*.dump
+.pytest_cache/

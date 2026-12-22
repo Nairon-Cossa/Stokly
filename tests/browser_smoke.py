@@ -1,0 +1,16 @@
+"""Run against a fresh local server: python tests/browser_smoke.py (requires playwright)."""
+import os, time
+from playwright.sync_api import sync_playwright, expect
+base=os.environ.get('STOKLY_TEST_URL','http://127.0.0.1:8765')
+email=f'owner{int(time.time())}@example.com'; staff='staff'+email; pw='BrowserPass123!'
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path=os.environ.get('CHROMIUM_PATH','/usr/bin/chromium'),args=['--no-sandbox']); page=browser.new_page(viewport={'width':1440,'height':900}); errors=[]; page.on('pageerror',lambda e:errors.append(str(e)))
+    page.goto(base); page.get_by_role('button',name='Criar conta de empresa').click(); page.locator('[name=company]').fill('Takeaway browser'); page.locator('[name=name]').fill('Patrão'); page.locator('[name=email]').fill(email); page.locator('[name=password]').fill(pw); page.get_by_role('button',name='Criar conta',exact=True).click(); expect(page.get_by_role('heading',name='Visão geral')).to_be_visible()
+    page.locator('nav').get_by_role('button',name='Stock',exact=True).click(); page.get_by_role('button',name='Novo artigo').click(); page.locator('[name=sku]').fill('PAO'); page.locator('[name=name]').fill('Pão'); page.locator('[name=cost]').fill('10'); page.locator('[name=opening]').fill('30'); page.get_by_role('button',name='Guardar').click(); expect(page.get_by_text('Pão',exact=True)).to_be_visible()
+    page.locator('nav').get_by_role('button',name='Produtos e receitas').click(); page.get_by_role('button',name='Novo produto').click(); page.locator('[name=name]').fill('Hambúrguer'); page.locator('[name=price]').fill('250'); page.get_by_role('button',name='Guardar').click(); expect(page.get_by_text('Hambúrguer',exact=True)).to_be_visible()
+    page.locator('nav').get_by_role('button',name='Funcionários').click(); page.get_by_role('button',name='Novo funcionário').click(); page.locator('[name=name]').fill('Operador'); page.locator('[name=email]').fill(staff); page.locator('[name=password]').fill(pw); page.get_by_role('button',name='Guardar').click(); expect(page.get_by_text(staff)).to_be_visible()
+    page.get_by_role('button',name='Sair',exact=True).click(); page.locator('[name=email]').fill(staff); page.locator('[name=password]').fill(pw); page.get_by_role('button',name='Entrar').click(); expect(page.get_by_role('heading',name='O meu turno')).to_be_visible(); assert page.locator('nav').get_by_role('button',name='Relatórios').count()==0
+    page.locator('nav').get_by_role('button',name='Registar venda').click(); page.get_by_role('button',name='Adicionar à venda').click(); page.get_by_role('button',name='Confirmar venda').click(); expect(page.get_by_text('Registada',exact=True)).to_be_visible(); assert page.get_by_text('Margem bruta',exact=True).count()==0
+    page.locator('nav').get_by_role('button',name='Consultar stock').click(); expect(page.get_by_text('29 un.',exact=True)).to_be_visible(); assert page.get_by_text('Custo unit.',exact=True).count()==0
+    page.set_viewport_size({'width':390,'height':844}); expect(page.get_by_role('heading',name='Stock',exact=True)).to_be_visible(); assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'); assert not errors,errors
+    browser.close(); print('Browser smoke: owner signup, item, recipe, staff, sale, quantity, role visibility and mobile layout passed.')
