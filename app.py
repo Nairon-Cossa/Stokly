@@ -138,6 +138,9 @@ class PgCursor:
         out.extend(HybridRow(x) for x in self.cur.fetchall())
         return out
 
+    def __iter__(self):
+        return iter(self.fetchall())
+
 
 class PgConnection:
     def __init__(self, url):
@@ -567,7 +570,7 @@ def convert_unit_cost(value, source, target):
 
 
 def rows(c, q, args=()):
-    return [dict(r) for r in c.execute(q, args)]
+    return [dict(r) for r in c.execute(q, args).fetchall()]
 
 
 def audit(c, u, action, detail="", company=None):
