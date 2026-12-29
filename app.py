@@ -904,8 +904,6 @@ def start():
 
     init()
 
-    # Vercel executa funções serverless.
-    # Não iniciar processos de agendamento permanentes.
     if IS_VERCEL:
         LOG.info(
             "Stokly iniciado em ambiente Vercel. "
@@ -2822,23 +2820,33 @@ def dashboard(r: Request):
             1000,
         )
 
-        out["daily"] = rows(
-            c,
-            """
-            SELECT
-                date(created_at,'+2 hours') day,
-                SUM(total-returned_total) revenue
-            FROM sales
-            WHERE company_id=?
-            AND date(created_at,'+2 hours')>=?
-            GROUP BY day
-            ORDER BY day
-            """,
-            (
-                cid,
-                (nowdate() - timedelta(days=6)).isoformat(),
-            ),
-        )
+        out["daily"] = [
+            {
+                "day": (
+                    r_row["day"].isoformat()
+                    if hasattr(r_row["day"], "isoformat")
+                    else str(r_row["day"])
+                ),
+                "revenue": r_row["revenue"],
+            }
+            for r_row in rows(
+                c,
+                """
+                SELECT
+                    date(created_at,'+2 hours') AS day,
+                    SUM(total-returned_total) AS revenue
+                FROM sales
+                WHERE company_id=?
+                AND date(created_at,'+2 hours')>=?
+                GROUP BY 1
+                ORDER BY 1
+                """,
+                (
+                    cid,
+                    (nowdate() - timedelta(days=6)).isoformat(),
+                ),
+            )
+        ]
 
         return out
 
@@ -3594,9 +3602,6 @@ def daily_maintenance():
 
 
 def daily_backup():
-    # Backups locais não são adequados para Vercel.
-    # Em produção, utilizar os backups automáticos do fornecedor
-    # PostgreSQL ou um serviço externo de backups.
     if IS_VERCEL:
         LOG.warning(
             "Backup local ignorado em Vercel. "
@@ -3620,8 +3625,6 @@ def daily_backup():
         )
 
 
-# Endpoint para execução externa da manutenção.
-# Pode ser chamado por um serviço de cron ou Vercel Cron.
 @APP.post("/api/internal/maintenance")
 def internal_maintenance(r: Request):
     secret = os.environ.get("STOKLY_CRON_SECRET", "")
