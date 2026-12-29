@@ -61,6 +61,7 @@ function clearSessionState() {
 }
 
 async function api(path, method = 'GET', body) {
+  const cleanPath = String(path || '').startsWith('/') ? path : '/' + path;
   const h = { 'X-Stokly-Request': '1' };
   if (body !== undefined && !(body instanceof FormData)) {
     h['Content-Type'] = 'application/json';
@@ -69,7 +70,7 @@ async function api(path, method = 'GET', body) {
   const timer = setTimeout(() => ctrl.abort(), 20000);
   let r;
   try {
-    r = await fetch('/api' + path, {
+    r = await fetch('/api' + cleanPath, {
       method,
       headers: h,
       credentials: 'same-origin',
@@ -83,7 +84,8 @@ async function api(path, method = 'GET', body) {
     });
   } catch (err) {
     clearTimeout(timer);
-    throw new Error(err?.name === 'AbortError' ? 'O pedido excedeu o tempo limite.' : 'Sem ligação ao servidor.');
+    const reason = err?.name === 'AbortError' ? 'O pedido excedeu o tempo limite.' : 'Sem ligação ao servidor.';
+    throw new Error(`${reason} (${cleanPath})`);
   }
   clearTimeout(timer);
 
@@ -95,7 +97,7 @@ async function api(path, method = 'GET', body) {
   }
 
   if (!r.ok) {
-    if (r.status === 401 && me && path !== '/login') {
+    if (r.status === 401 && me && cleanPath !== '/login') {
       clearSessionState();
       loginView();
     }
