@@ -14,6 +14,7 @@ let idleTimer = null;
 let lastActivity = Date.now();
 let lastHeartbeat = 0;
 let installPrompt = null;
+let drawerOpen = false;
 
 const E = (v) =>
   String(v ?? '').replace(/[&<>"']/g, (c) =>
@@ -46,6 +47,17 @@ const labels = {
   suspended: 'Suspenso',
 };
 
+function setDrawer(open) {
+  drawerOpen = Boolean(open);
+  const aside = $('#sidenav');
+  const backdrop = $('#drawer-backdrop');
+  const burger = $('#hamburger');
+  if (aside) aside.classList.toggle('open', drawerOpen);
+  if (backdrop) backdrop.classList.toggle('open', drawerOpen);
+  if (burger) burger.setAttribute('aria-expanded', String(drawerOpen));
+  document.body.classList.toggle('drawer-open', drawerOpen);
+}
+
 function closeModalIfOpen() {
   if (modal && modal.open) modal.close();
 }
@@ -53,12 +65,19 @@ function closeModalIfOpen() {
 function clearSessionState() {
   me = null;
   cache = {};
+  setDrawer(false);
   if (idleTimer) {
     clearInterval(idleTimer);
     idleTimer = null;
   }
   closeModalIfOpen();
 }
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && drawerOpen) {
+    setDrawer(false);
+  }
+});
 
 async function api(path, method = 'GET', body) {
   const cleanPath = String(path || '').startsWith('/') ? path : '/' + path;
@@ -213,6 +232,7 @@ function bindSearch() {
 }
 
 function formDialog(title, body, submit, after) {
+  setDrawer(false);
   $('#modal-content').innerHTML = `<div class="modalhead"><h2>${E(title)}</h2><button type="button" id="closemodal" class="secondary" aria-label="Fechar">×</button></div><form id="dialogform">${body}<div class="error" id="formerror"></div><div class="formfoot"><button type="button" class="secondary" id="cancelmodal">Cancelar</button><button type="submit">Guardar</button></div></form>`;
   if (!modal.open) modal.showModal();
   $('#closemodal').onclick = $('#cancelmodal').onclick = () => closeModalIfOpen();
@@ -237,6 +257,7 @@ function formDialog(title, body, submit, after) {
 }
 
 function loginView(signup = false) {
+  setDrawer(false);
   app.innerHTML = `<div class="login"><section class="loginstory">${brand()}<h1>O seu stock.<br>Em ordem.</h1><p>Controle ingredientes, bebidas, vendas e desperdícios num único lugar. Feito para pequenos negócios que querem crescer.</p><p>1.000 MT / mês · 14 dias de utilização experimental.</p></section><section class="loginform"><form id="auth"><h1>${signup ? 'Criar a sua empresa' : 'Bem-vindo de volta'}</h1><p class="muted">${signup ? 'Comece a organizar o seu negócio.' : 'Entre na sua conta Stokly.'}</p>${signup ? field('Nome da empresa', 'company', 'text', '', 'required') + field('Seu nome', 'name', 'text', '', 'required') : ''}${field('E-mail', 'email', 'email', '', 'required autocomplete="username"')}${field('Palavra-passe', 'password', 'password', '', `required ${signup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'}`)}<div class="error" id="autherror"></div><button type="submit">${signup ? 'Criar conta' : 'Entrar'}</button>${!signup ? '<button type="button" class="linklike" id="forgot">Esqueci-me da palavra-passe</button>' : ''}${signupEnabled ? `<button type="button" class="linklike" id="switch">${signup ? 'Já tenho conta' : 'Criar conta de empresa'}</button>` : ''}</form></section></div>`;
   if ($('#switch')) $('#switch').onclick = () => loginView(!signup);
   if ($('#forgot')) $('#forgot').onclick = forgotView;
@@ -257,6 +278,7 @@ function loginView(signup = false) {
 }
 
 function forgotView() {
+  setDrawer(false);
   app.innerHTML = `<div class="login"><section class="loginstory">${brand()}<h1>Recuperar acesso.</h1><p>Vamos enviar um link seguro para o endereço de e-mail associado à sua conta.</p></section><section class="loginform"><form id="forgotform"><h1>Recuperar palavra-passe</h1><p class="muted">Introduza o seu e-mail de acesso.</p>${field('E-mail', 'email', 'email', '', 'required autocomplete="email"')}<div class="error" id="forgoterror"></div><button type="submit">Enviar instruções</button><button type="button" class="linklike" id="backlogin">Voltar ao início de sessão</button></form></section></div>`;
   $('#backlogin').onclick = () => loginView();
   $('#forgotform').onsubmit = async (e) => {
@@ -275,6 +297,7 @@ function forgotView() {
 }
 
 function resetView(token) {
+  setDrawer(false);
   app.innerHTML = `<div class="login"><section class="loginstory">${brand()}<h1>Nova palavra-passe.</h1><p>Escolha uma palavra-passe forte para proteger a sua conta Stokly.</p></section><section class="loginform"><form id="resetform"><h1>Redefinir palavra-passe</h1>${field('Nova palavra-passe', 'password', 'password', '', 'required minlength="10" autocomplete="new-password"')}${field('Confirmar palavra-passe', 'confirm', 'password', '', 'required minlength="10" autocomplete="new-password"')}<div class="error" id="reseterror"></div><button type="submit">Guardar nova palavra-passe</button></form></section></div>`;
   $('#resetform').onsubmit = async (e) => {
     e.preventDefault();
@@ -325,12 +348,18 @@ const menus = {
 
 function shell() {
   const list = me.expired ? [['subscription', 'Subscrição'], ['settings', 'Minha conta']] : menus[me.role];
-  app.innerHTML = `<div class="shell"><aside>${brand()}<div class="company">${E(me.company || 'Administração Stokly')}</div><nav>${list
-    .map(([k, v]) => `<button data-page="${k}" class="${page === k ? 'active' : ''}">${E(v)}</button>`)
-    .join('')}</nav><div class="bottom"><small>STOKLY · ${admin() ? 'ADMINISTRAÇÃO' : owner() ? 'GESTÃO' : 'OPERAÇÕES'}</small></div></aside><main><div class="top"><small>${E(today().split('-').reverse().join('/'))} · Moçambique</small><div class="row"><div class="profile"><strong>${E(me.name)}</strong><br><small>${admin() ? 'Super administrador' : owner() ? 'Patrão' : 'Funcionário'}</small></div><button id="logout" class="secondary small">Sair</button></div></div><div id="content" class="loading">A carregar…</div></main></div>`;
+  app.innerHTML = `<div class="shell"><div id="drawer-backdrop" class="drawer-backdrop ${drawerOpen ? 'open' : ''}"></div><aside id="sidenav" class="${drawerOpen ? 'open' : ''}" aria-label="Menu principal"><div class="aside-head">${brand()}<button type="button" id="close-drawer" class="drawer-close" aria-label="Fechar menu">×</button></div><div class="company">${E(me.company || 'Administração Stokly')}</div><nav>${list
+    .map(([k, v]) => `<button type="button" data-page="${k}" class="${page === k ? 'active' : ''}">${E(v)}</button>`)
+    .join('')}</nav><div class="bottom"><small>STOKLY · ${admin() ? 'ADMINISTRAÇÃO' : owner() ? 'GESTÃO' : 'OPERAÇÕES'}</small></div></aside><main><div class="top"><div class="top-left"><button type="button" id="hamburger" class="hamburger" aria-label="Abrir menu" aria-controls="sidenav" aria-expanded="${String(drawerOpen)}"><span></span><span></span><span></span></button><small class="top-date">${E(today().split('-').reverse().join('/'))} · Moçambique</small></div><div class="row"><div class="profile"><strong>${E(me.name)}</strong><br><small>${admin() ? 'Super administrador' : owner() ? 'Patrão' : 'Funcionário'}</small></div><button type="button" id="logout" class="secondary small">Sair</button></div></div><div id="content" class="loading">A carregar…</div></main></div>`;
+
+  $('#hamburger').onclick = () => setDrawer(!drawerOpen);
+  $('#close-drawer').onclick = () => setDrawer(false);
+  $('#drawer-backdrop').onclick = () => setDrawer(false);
+
   document.querySelectorAll('[data-page]').forEach((b) => {
     b.onclick = () => {
       page = b.dataset.page;
+      setDrawer(false);
       render();
     };
   });
@@ -584,7 +613,7 @@ const pages = {
             ['count', 'Inventário'],
             ['return', 'Devolução'],
           ]
-        )}</div><div class="formfoot"><button>Aplicar filtros</button><button type="button" id="movementclear" class="secondary">Limpar</button></div></form>`
+        )}</div><div class="formfoot"><button type="submit">Aplicar filtros</button><button type="button" id="movementclear" class="secondary">Limpar</button></div></form>`
       ) +
       `<div id="movementresult">${movementTable(cache.moves)}</div>`
     );
@@ -608,7 +637,7 @@ const pages = {
       head('Relatórios', 'Resultados do negócio em meticais.') +
       card(
         'Período',
-        `<form id="reportform"><div class="fields">${field('De', 'start', 'date', first(), 'required')}${field('Até', 'end', 'date', today(), 'required')}</div><div class="formfoot"><button>Consultar</button></div></form>`
+        `<form id="reportform"><div class="fields">${field('De', 'start', 'date', first(), 'required')}${field('Até', 'end', 'date', today(), 'required')}</div><div class="formfoot"><button type="submit">Consultar</button></div></form>`
       ) +
       `<div id="reportresult"></div>`
     );
