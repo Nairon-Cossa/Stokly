@@ -106,7 +106,10 @@ TENANT_TABLES = frozenset({
 class HybridRow(dict):
     def __getitem__(self, key):
         if isinstance(key, int):
-            return list(self.values())[key]
+            vals = list(self.values())
+            if key < 0 or key >= len(vals):
+                raise KeyError(key)
+            return vals[key]
         return super().__getitem__(key)
 
 
@@ -146,22 +149,22 @@ class PgConnection:
 
     def _sql(self, q):
         q = re.sub(
-            r"substr\(datetime\(([\w.]+),'\+2 hours'\),1,7\)",
+            r"substr\(datetime\(([^,]+),'\+2 hours'\),1,7\)",
             r"to_char((\1 AT TIME ZONE 'Africa/Maputo'),'YYYY-MM')",
             q,
             flags=re.I,
         )
 
         q = re.sub(
-            r"date\(([\w.]+),'\+2 hours'\)",
-            r"(\1 AT TIME ZONE 'Africa/Maputo')::date",
+            r"date\(([^,]+),'\+2 hours'\)",
+            r"((\1) AT TIME ZONE 'Africa/Maputo')::date",
             q,
             flags=re.I,
         )
 
         q = re.sub(
-            r"datetime\(([\w.]+),'\+2 hours'\)",
-            r"(\1 AT TIME ZONE 'Africa/Maputo')",
+            r"datetime\(([^,]+),'\+2 hours'\)",
+            r"((\1) AT TIME ZONE 'Africa/Maputo')",
             q,
             flags=re.I,
         )
@@ -222,6 +225,14 @@ class PgConnection:
 
 def fail(msg, status=400):
     raise HTTPException(status, msg)
+
+
+def scalar(row):
+    if row is None:
+        return None
+    if isinstance(row, dict):
+        return next(iter(row.values()))
+    return row[0]
 
 
 def nowdate():
@@ -575,7 +586,12 @@ def audit(c, u, action, detail="", company=None):
 
 
 def grace_until(until):
-    return date.fromisoformat(str(until)[:10]) + timedelta(days=GRACE_DAYS)
+    if not until:
+        return nowdate() - timedelta(days=1)
+    try:
+        return date.fromisoformat(str(until)[:10]) + timedelta(days=GRACE_DAYS)
+    except ValueError:
+        return nowdate() - timedelta(days=1)
 
 
 def user(c, r, roles=None, allow_expired=False):
@@ -885,8 +901,6 @@ def start():
 
     init()
 
-    # Vercel executa funções serverless.
-    # Não iniciar processos de agendamento permanentes.
     if IS_VERCEL:
         LOG.info(
             "Stokly iniciado em ambiente Vercel. "
@@ -1182,7 +1196,7 @@ def me(r: Request):
                 u["role"] != "superadmin"
                 and (
                     u["status"] == "suspended"
-                    or nowdate() > date.fromisoformat(grace)
+                    or (grace is not None and nowdate() > date.fromisoformat(grace))
                 )
             ),
             "session_idle_seconds": SESSION_IDLE,
@@ -2488,14 +2502,16 @@ def apply_sale_return(
     )
 
     all_lines = (
-        c.execute(
-            """
-            SELECT COUNT(*) n
-            FROM sale_lines
-            WHERE sale_id=? AND returned_qty<qty
-            """,
-            (sale_id,),
-        ).fetchone()["n"] == 0
+        scalar(
+            c.execute(
+                """
+                SELECT COUNT(*) AS n
+                FROM sale_lines
+                WHERE sale_id=? AND returned_qty<qty
+                """,
+                (sale_id,),
+            ).fetchone()
+        ) == 0
     )
 
     c.execute(
@@ -2678,11 +2694,11 @@ def dashboard(r: Request):
         base = c.execute(
             """
             SELECT
-                COUNT(*) n,
+                COUNT(*) AS n,
                 COALESCE(
                     SUM(CASE WHEN qty<=min_qty THEN 1 ELSE 0 END),
                     0
-                ) low
+                ) AS low
             FROM items
             WHERE company_id=? AND active=1
             """,
@@ -2722,33 +2738,37 @@ def dashboard(r: Request):
         )
 
         if u["role"] == "staff":
-            out["my_sales"] = c.execute(
-                """
-                SELECT COUNT(*)
-                FROM sales
-                WHERE company_id=?
-                AND user_id=?
-                AND reversed=0
-                AND date(created_at,'+2 hours')=?
-                """,
-                (
-                    cid,
-                    u["id"],
-                    start,
-                ),
-            ).fetchone()[0]
+            out["my_sales"] = scalar(
+                c.execute(
+                    """
+                    SELECT COUNT(*) AS cnt
+                    FROM sales
+                    WHERE company_id=?
+                    AND user_id=?
+                    AND reversed=0
+                    AND date(created_at,'+2 hours')=?
+                    """,
+                    (
+                        cid,
+                        u["id"],
+                        start,
+                    ),
+                ).fetchone()
+            )
 
             return out
 
         out["stock_value"] = rounded(
-            c.execute(
-                """
-                SELECT COALESCE(SUM(qty*cost),0)
-                FROM items
-                WHERE company_id=? AND active=1
-                """,
-                (cid,),
-            ).fetchone()[0],
+            scalar(
+                c.execute(
+                    """
+                    SELECT COALESCE(SUM(qty*cost),0) AS val
+                    FROM items
+                    WHERE company_id=? AND active=1
+                    """,
+                    (cid,),
+                ).fetchone()
+            ),
             1000,
         )
 
@@ -2779,19 +2799,21 @@ def dashboard(r: Request):
         )
 
         out["waste"] = rounded(
-            c.execute(
-                """
-                SELECT COALESCE(SUM(-delta*unit_cost),0)
-                FROM movements
-                WHERE company_id=?
-                AND kind='waste'
-                AND substr(datetime(created_at,'+2 hours'),1,7)=?
-                """,
-                (
-                    cid,
-                    month,
-                ),
-            ).fetchone()[0],
+            scalar(
+                c.execute(
+                    """
+                    SELECT COALESCE(SUM(-delta*unit_cost),0) AS val
+                    FROM movements
+                    WHERE company_id=?
+                    AND kind='waste'
+                    AND substr(datetime(created_at,'+2 hours'),1,7)=?
+                    """,
+                    (
+                        cid,
+                        month,
+                    ),
+                ).fetchone()
+            ),
             1000,
         )
 
@@ -2873,30 +2895,34 @@ def report(c, u, start, end):
     s["margin"] = s["revenue"] - s["cogs"]
 
     s["waste"] = rounded(
-        c.execute(
-            """
-            SELECT COALESCE(SUM(-delta*unit_cost),0)
-            FROM movements
-            WHERE company_id=?
-            AND kind='waste'
-            AND date(created_at,'+2 hours') BETWEEN ? AND ?
-            """,
-            args,
-        ).fetchone()[0],
+        scalar(
+            c.execute(
+                """
+                SELECT COALESCE(SUM(-delta*unit_cost),0) AS val
+                FROM movements
+                WHERE company_id=?
+                AND kind='waste'
+                AND date(created_at,'+2 hours') BETWEEN ? AND ?
+                """,
+                args,
+            ).fetchone()
+        ),
         1000,
     )
 
     s["purchases"] = rounded(
-        c.execute(
-            """
-            SELECT COALESCE(SUM(delta*unit_cost),0)
-            FROM movements
-            WHERE company_id=?
-            AND kind='purchase'
-            AND date(created_at,'+2 hours') BETWEEN ? AND ?
-            """,
-            args,
-        ).fetchone()[0],
+        scalar(
+            c.execute(
+                """
+                SELECT COALESCE(SUM(delta*unit_cost),0) AS val
+                FROM movements
+                WHERE company_id=?
+                AND kind='purchase'
+                AND date(created_at,'+2 hours') BETWEEN ? AND ?
+                """,
+                args,
+            ).fetchone()
+        ),
         1000,
     )
 
@@ -3017,14 +3043,16 @@ def addstaff(p: Staff, r: Request):
     with db(True) as c:
         u = user(c, r, ("owner",))
 
-        count = c.execute(
-            """
-            SELECT COUNT(*)
-            FROM users
-            WHERE company_id=? AND role='staff' AND active=1
-            """,
-            (u["company_id"],),
-        ).fetchone()[0]
+        count = scalar(
+            c.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM users
+                WHERE company_id=? AND role='staff' AND active=1
+                """,
+                (u["company_id"],),
+            ).fetchone()
+        )
 
         if count >= 2:
             fail(
@@ -3066,14 +3094,16 @@ def staffactive(id: int, p: Active, r: Request):
         u = user(c, r, ("owner",))
         x = staffmember(c, u, id)
 
-        if p.active and not x["active"] and c.execute(
-            """
-            SELECT COUNT(*)
-            FROM users
-            WHERE company_id=? AND role='staff' AND active=1
-            """,
-            (u["company_id"],),
-        ).fetchone()[0] >= 2:
+        if p.active and not x["active"] and scalar(
+            c.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM users
+                WHERE company_id=? AND role='staff' AND active=1
+                """,
+                (u["company_id"],),
+            ).fetchone()
+        ) >= 2:
             fail("Limite de funcionários activos atingido.", 409)
 
         c.execute(
@@ -3554,9 +3584,6 @@ def daily_maintenance():
 
 
 def daily_backup():
-    # Backups locais não são adequados para Vercel.
-    # Em produção, utilizar os backups automáticos do fornecedor
-    # PostgreSQL ou um serviço externo de backups.
     if IS_VERCEL:
         LOG.warning(
             "Backup local ignorado em Vercel. "
@@ -3580,8 +3607,6 @@ def daily_backup():
         )
 
 
-# Endpoint para execução externa da manutenção.
-# Pode ser chamado por um serviço de cron ou Vercel Cron.
 @APP.post("/api/internal/maintenance")
 def internal_maintenance(r: Request):
     secret = os.environ.get("STOKLY_CRON_SECRET", "")

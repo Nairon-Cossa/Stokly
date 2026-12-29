@@ -21,8 +21,8 @@ const E = (v) =>
   );
 
 const money = (v) =>
-  Number(v / 100).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MT';
-const qty = (v) => Number(v / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 3 });
+  Number((v || 0) / 100).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' MT';
+const qty = (v) => Number((v || 0) / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 3 });
 const localDate = (v) =>
   v
     ? new Date(/[zZ]|[+-]\d\d:\d\d$/.test(v) ? v : v.replace(' ', 'T') + 'Z').toLocaleString('pt-PT', {
@@ -50,6 +50,16 @@ function closeModalIfOpen() {
   if (modal && modal.open) modal.close();
 }
 
+function clearSessionState() {
+  me = null;
+  cache = {};
+  if (idleTimer) {
+    clearInterval(idleTimer);
+    idleTimer = null;
+  }
+  closeModalIfOpen();
+}
+
 async function api(path, method = 'GET', body) {
   const h = { 'X-Stokly-Request': '1' };
   if (body !== undefined && !(body instanceof FormData)) {
@@ -62,6 +72,7 @@ async function api(path, method = 'GET', body) {
     r = await fetch('/api' + path, {
       method,
       headers: h,
+      credentials: 'same-origin',
       signal: ctrl.signal,
       body:
         body === undefined
@@ -84,10 +95,8 @@ async function api(path, method = 'GET', body) {
   }
 
   if (!r.ok) {
-    if (r.status === 401 && me) {
-      me = null;
-      cache = {};
-      closeModalIfOpen();
+    if (r.status === 401 && me && path !== '/login') {
+      clearSessionState();
       loginView();
     }
     if (r.status === 402 && me) {
@@ -124,14 +133,10 @@ function startIdleWatch() {
   lastActivity = Date.now();
   idleTimer = setInterval(async () => {
     if (me && Date.now() - lastActivity > idleSeconds * 1000) {
-      clearInterval(idleTimer);
-      idleTimer = null;
       try {
         await api('/logout', 'POST');
       } catch {}
-      me = null;
-      cache = {};
-      closeModalIfOpen();
+      clearSessionState();
       loginView();
       toast('Sessão terminada por inactividade. Entre novamente.');
     } else if (me && Date.now() - lastActivity < 240000 && Date.now() - lastHeartbeat > 240000) {
@@ -330,12 +335,9 @@ function shell() {
   $('#logout').onclick = async () => {
     try {
       await api('/logout', 'POST');
-      me = null;
-      cache = {};
-      loginView();
-    } catch (err) {
-      toast(err.message);
-    }
+    } catch {}
+    clearSessionState();
+    loginView();
   };
 }
 
@@ -353,7 +355,7 @@ async function boot() {
     page = me.expired ? 'subscription' : admin() ? 'companies' : 'dashboard';
     await render();
   } catch {
-    me = null;
+    clearSessionState();
     loginView();
   }
 }
@@ -381,7 +383,6 @@ async function render() {
     if (token === seq && $('#content')) {
       $('#content').className = '';
       $('#content').innerHTML = `<div class="notice">${E(err.message)}</div>`;
-      if (me?.expired && p !== 'subscription') render();
     }
   }
 }
@@ -391,29 +392,30 @@ const pages = {
     const d = await api('/dashboard');
     const low = table(
       ['Artigo', 'Disponível', 'Mínimo'],
-      d.low_items.map((x) => [E(x.name), badge(qty(x.qty) + ' ' + x.unit, 'warn'), E(qty(x.min_qty) + ' ' + x.unit)])
+      (d.low_items || []).map((x) => [E(x.name), badge(qty(x.qty) + ' ' + x.unit, 'warn'), E(qty(x.min_qty) + ' ' + x.unit)])
     );
+    const maxDaily = Math.max(1, ...(d.daily || []).map((z) => Number(z.revenue || 0)));
     return (
       head(
         owner() ? 'Visão geral' : 'O meu turno',
         owner() ? 'Acompanhe a saúde do seu negócio.' : 'Registe operações e consulte o stock.'
       ) +
-      `<div class="grid">${metric('Artigos activos', d.n)}${metric('Stock crítico', d.low)}${
+      `<div class="grid">${metric('Artigos activos', d.n ?? 0)}${metric('Stock crítico', d.low ?? 0)}${
         owner()
           ? metric('Valor em stock', money(d.stock_value)) +
             metric('Vendas do mês', money(d.revenue)) +
-            metric('Margem bruta', money(d.revenue - d.cogs), 'Antes de despesas e impostos') +
+            metric('Margem bruta', money((d.revenue || 0) - (d.cogs || 0)), 'Antes de despesas e impostos') +
             metric('Desperdícios do mês', money(d.waste))
-          : metric('Minhas vendas hoje', d.my_sales)
+          : metric('Minhas vendas hoje', d.my_sales ?? 0)
       }</div>` +
       (owner()
         ? card(
             'Vendas dos últimos 7 dias',
-            d.daily.length
+            (d.daily || []).length
               ? `<div class="barrows">${d.daily
                   .map(
                     (x) =>
-                      `<div class="barrow"><span>${E(x.day.slice(5))}</span><div class="bartrack"><progress value="${x.revenue}" max="${Math.max(1, ...d.daily.map((z) => z.revenue))}"></progress></div><span>${E(money(x.revenue))}</span></div>`
+                      `<div class="barrow"><span>${E(String(x.day || '').slice(5))}</span><div class="bartrack"><progress value="${Math.max(0, Number(x.revenue || 0))}" max="${maxDaily}"></progress></div><span>${E(money(x.revenue))}</span></div>`
                   )
                   .join('')}</div>`
               : '<p class="muted">Ainda não existem vendas neste período.</p>'
@@ -424,7 +426,7 @@ const pages = {
         'Validade: próximos 7 dias e expirados',
         table(
           ['Artigo', 'Quantidade', 'Validade'],
-          d.expiring.map((x) => [
+          (d.expiring || []).map((x) => [
             E(x.name),
             E(qty(x.qty) + ' ' + x.unit),
             badge(x.expiry, x.expiry < today() ? 'bad' : 'warn'),
