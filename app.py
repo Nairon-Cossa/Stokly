@@ -901,6 +901,8 @@ def start():
 
     init()
 
+    # Vercel executa funções serverless.
+    # Não iniciar processos de agendamento permanentes.
     if IS_VERCEL:
         LOG.info(
             "Stokly iniciado em ambiente Vercel. "
@@ -3202,22 +3204,27 @@ def companies(r: Request):
             """
             SELECT
                 co.*,
-                u.name owner,
-                u.email,
+                u.name AS owner,
+                u.email AS email,
                 (
                     SELECT COUNT(*)
                     FROM users
                     WHERE company_id=co.id AND active=1
-                ) users,
+                ) AS users,
                 (
                     SELECT COALESCE(SUM(amount),0)
                     FROM payments
                     WHERE company_id=co.id
-                ) paid
+                ) AS paid
             FROM companies co
-            JOIN users u
-                ON u.company_id=co.id
-                AND u.role='owner'
+            LEFT JOIN users u
+                ON u.id = (
+                    SELECT id
+                    FROM users
+                    WHERE company_id=co.id AND role='owner'
+                    ORDER BY id ASC
+                    LIMIT 1
+                )
             ORDER BY co.id DESC
             """,
         )
@@ -3584,6 +3591,9 @@ def daily_maintenance():
 
 
 def daily_backup():
+    # Backups locais não são adequados para Vercel.
+    # Em produção, utilizar os backups automáticos do fornecedor
+    # PostgreSQL ou um serviço externo de backups.
     if IS_VERCEL:
         LOG.warning(
             "Backup local ignorado em Vercel. "
@@ -3607,6 +3617,8 @@ def daily_backup():
         )
 
 
+# Endpoint para execução externa da manutenção.
+# Pode ser chamado por um serviço de cron ou Vercel Cron.
 @APP.post("/api/internal/maintenance")
 def internal_maintenance(r: Request):
     secret = os.environ.get("STOKLY_CRON_SECRET", "")
